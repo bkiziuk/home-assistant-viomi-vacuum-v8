@@ -23,7 +23,7 @@
     "step": {
       "init": {
         "title": "Viomi Vacuum V8 options",
-        "description": "Manual segments format: 1:Living Room,2:Kitchen. You can also use one entry per line.",
+        "description": "Automatic discovery requires two disabled 00:00 schedules: one with all rooms but one, and another with only the omitted room. Otherwise enter manual segments as 1:Living Room,2:Kitchen (one per line also works).",
         "data": {
           "manual_segments": "Manual segments"
         }
