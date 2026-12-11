@@ -27,6 +27,7 @@ from .const import (
     DEFAULT_NAME,
     DOMAIN,
 )
+from .segments import parse_viomi_room_schedules
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -316,67 +317,18 @@ class ViomiVacuumEntity(StateVacuumEntity):
         self.vacuum_state = None
         self._available = False
 
-    @staticmethod
-    def _normalize_segments_payload(payload):
-        """Normalize multiple room/segment payload formats to Segment list."""
-        if isinstance(payload, dict):
-            payload = payload.get("result", payload.get("segments", payload.get("rooms", [])))
-
-        if not isinstance(payload, list):
+    def _get_segments_sync(self):
+        """Fetch Viomi rooms from its supported get_ordertime command."""
+        try:
+            schedules = self._vacuum.raw_command("get_ordertime", [])
+        except (DeviceException, OSError) as exc:
+            _LOGGER.debug("Unable to fetch Viomi room list: %s", exc)
             return []
 
-        segments = []
-        for item in payload:
-            seg_id = None
-            seg_name = None
-            seg_group = None
-
-            if isinstance(item, dict):
-                seg_id = item.get("id")
-                seg_name = item.get("name") or item.get("label")
-                seg_group = item.get("group")
-            elif isinstance(item, (list, tuple)) and item:
-                seg_id = item[0]
-                if len(item) > 1:
-                    seg_name = item[1]
-                if len(item) > 2:
-                    seg_group = item[2]
-            else:
-                seg_id = item
-
-            if seg_id is None:
-                continue
-
-            seg_id = str(seg_id)
-            if not seg_name:
-                seg_name = f"Room {seg_id}"
-
-            segments.append(Segment(id=seg_id, name=str(seg_name), group=str(seg_group) if seg_group else None))
-
-        # Keep unique IDs stable and deterministic
-        unique = {segment.id: segment for segment in segments}
-        return [unique[key] for key in sorted(unique.keys(), key=lambda value: (len(value), value))]
-
-    def _get_segments_sync(self):
-        """Fetch segments from the vacuum using known Viomi commands."""
-        commands = (
-            ("get_room_mapping", []),
-            ("get_room_mapping", [0]),
-            ("get_room_info", []),
-            ("get_segment", []),
-        )
-
-        for command, params in commands:
-            try:
-                response = self._vacuum.raw_command(command, params)
-            except DeviceException:
-                continue
-
-            segments = self._normalize_segments_payload(response)
-            if segments:
-                return segments
-
-        return []
+        return [
+            Segment(id=segment_id, name=name)
+            for segment_id, name in parse_viomi_room_schedules(schedules)
+        ]
 
     @staticmethod
     def _parse_manual_segments(raw_value):
