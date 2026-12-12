@@ -22,13 +22,9 @@ In Xiaomi Home app create two disabled **00:00** schedules:
 2. the other selecting only the omitted room
 
 Every clean-area segment label shows its ID, for both auto-discovered and
-manually configured segments, e.g. `Kitchen (ID: 13)`. You can also set them
-manually in the integration options as `11:Living Room,13:Kitchen`.
-To print the discovered ID/name pairs after creating the schedules, run
-`miiocli viomivacuum --ip <vacuum_ip> --token <token> get_rooms`.
+manually configured segments, e.g. `Kitchen (ID: 13)`. 
 
-To schedule cleaning for a segment, call the integration service (not the
-Roborock-specific `app_segment_clean` command):
+To schedule cleaning for a segment, call the integration service:
 
 ```yaml
 action: viomi_vacuum_v8.clean_segment
