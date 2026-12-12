@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from functools import partial
 import logging
 
 from miio import DeviceException, ViomiVacuum  # pylint: disable=import-error
@@ -39,6 +38,8 @@ class ViomiVacuumV8ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors = {}
 
         if user_input is not None:
+            await self.async_set_unique_id(user_input[CONF_HOST].strip().lower())
+            self._abort_if_unique_id_configured()
             try:
                 await _async_validate_connection(
                     self.hass,
@@ -89,7 +90,7 @@ async def _async_validate_connection(
         vacuum.raw_command("get_prop", ["run_state"])
 
     try:
-        await hass.async_add_executor_job(partial(_test_connection))
+        await hass.async_add_executor_job(_test_connection)
     except (DeviceException, OSError) as err:
         raise CannotConnect from err
 
