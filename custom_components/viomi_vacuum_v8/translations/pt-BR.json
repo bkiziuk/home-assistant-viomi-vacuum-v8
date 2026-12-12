@@ -23,7 +23,7 @@
     "step": {
       "init": {
         "title": "Opcoes Viomi Vacuum V8",
-        "description": "Formato dos segmentos manuais: 1:Sala,2:Cozinha. Tambem pode usar uma entrada por linha.",
+        "description": "A deteccao automatica requer duas programacoes desativadas para 00:00: uma com todos os comodos menos um e outra apenas com o comodo omitido. Caso contrario, informe os segmentos manualmente como 1:Sala,2:Cozinha (tambem pode usar uma linha por entrada).",
         "data": {
           "manual_segments": "Segmentos manuais"
         }

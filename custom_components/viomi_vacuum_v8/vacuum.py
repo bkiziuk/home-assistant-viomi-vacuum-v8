@@ -27,7 +27,7 @@ from .const import (
     DEFAULT_NAME,
     DOMAIN,
 )
-from .segments import parse_viomi_room_schedules
+from .segments import parse_viomi_room_schedules, viomi_segment_clean_params
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -326,7 +326,7 @@ class ViomiVacuumEntity(StateVacuumEntity):
             return []
 
         return [
-            Segment(id=segment_id, name=name)
+            Segment(id=segment_id, name=f"{name} (ID: {segment_id})")
             for segment_id, name in parse_viomi_room_schedules(schedules)
         ]
 
@@ -356,7 +356,8 @@ class ViomiVacuumEntity(StateVacuumEntity):
                 continue
 
             seg_name = seg_name.strip() or f"Room {seg_id}"
-            segments.append(Segment(id=str(int(seg_id)), name=seg_name))
+            segment_id = str(int(seg_id))
+            segments.append(Segment(id=segment_id, name=f"{seg_name} (ID: {segment_id})"))
 
         unique = {segment.id: segment for segment in segments}
         return [unique[key] for key in sorted(unique.keys(), key=lambda value: int(value))]
@@ -734,5 +735,23 @@ class ViomiVacuumEntity(StateVacuumEntity):
         if isinstance(segments, int):
             segments = [segments]
 
-        await self._try_command("Unable to clean segments: %s", self._vacuum.raw_command, 'set_uploadmap', [1]) \
-            and await self._try_command("Unable to clean segments: %s", self._vacuum.raw_command, 'set_mode_withroom', [0, 1, len(segments)] + segments)
+        try:
+            mode = await self.hass.async_add_executor_job(
+                partial(self._vacuum.raw_command, "get_prop", ["mode"])
+            )
+            mode = int(mode[0])
+        except (DeviceException, OSError, IndexError, TypeError, ValueError) as exc:
+            _LOGGER.error("Unable to get vacuum mode for segment cleaning: %s", exc)
+            return
+
+        await self._try_command(
+            "Unable to clean segments: %s",
+            self._vacuum.raw_command,
+            "set_uploadmap",
+            [1],
+        ) and await self._try_command(
+            "Unable to clean segments: %s",
+            self._vacuum.raw_command,
+            "set_mode_withroom",
+            viomi_segment_clean_params(mode, segments),
+        )

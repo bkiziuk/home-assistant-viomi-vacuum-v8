@@ -35,14 +35,14 @@ clean_point:
       example: "[-2.75,-1.3]"
 
 clean_segment:
-  description: Start cleaning of the specified segment(s).
+  description: Start cleaning of the specified segment(s). Use the numeric IDs shown in the clean-area segment labels.
   fields:
     entity_id:
       description: Name of the vacuum entity.
       example: "vacuum.my_viomi_vacuum_v8"
     segments:
-      description: Segments.
-      example: "[10,11]"
+      description: List of segment IDs.
+      example: "[12]"
 
 xiaomi_clean_zone:
   description: Obsoleted, see vacuum_clean_zone.

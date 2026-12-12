@@ -26,3 +26,8 @@ def parse_viomi_room_schedules(schedules):
                 rooms[segment_id] = name or f"Room {segment_id}"
 
     return sorted(rooms.items(), key=lambda room: int(room[0]))
+
+
+def viomi_segment_clean_params(mode, segment_ids):
+    """Build set_mode_withroom parameters for selected rooms."""
+    return [mode, 1, len(segment_ids), *segment_ids]
