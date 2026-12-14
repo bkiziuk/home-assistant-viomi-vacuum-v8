@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v2
+        uses: actions/checkout@v7
       - name: Create Release
         id: create_release
         uses: actions/create-release@v1
@@ -32,16 +32,15 @@ jobs:
     needs: [create_release_from_tag]
     steps:
       - name: Check out repository
-        uses: actions/checkout@v2
+        uses: actions/checkout@v7
       - name: ZIP files
-        run: |
-          cd /home/runner/work/home-assistant-viomi-vacuum-v8/home-assistant-viomi-vacuum-v8/custom_components/viomi_vacuum_v8
-          zip release.zip -r ./
+        run: zip -r "$RUNNER_TEMP/release.zip" .
+        working-directory: custom_components/viomi_vacuum_v8
       - name: Upload zip to release
         uses: svenstaro/upload-release-action@v1-release
         with:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
-          file: /home/runner/work/home-assistant-viomi-vacuum-v8/home-assistant-viomi-vacuum-v8/custom_components/viomi_vacuum_v8/release.zip
+          file: ${{ runner.temp }}/release.zip
           asset_name: release.zip
           tag: ${{ github.ref }}
           overwrite: true

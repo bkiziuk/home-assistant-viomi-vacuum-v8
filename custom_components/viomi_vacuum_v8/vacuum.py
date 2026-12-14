@@ -27,6 +27,7 @@ from .const import (
     DEFAULT_NAME,
     DOMAIN,
 )
+from .protocol import parse_command_params, parse_device_properties
 from .segments import parse_viomi_room_schedules, viomi_segment_clean_params
 
 _LOGGER = logging.getLogger(__name__)
@@ -267,10 +268,10 @@ async def _async_register_services(hass):
             if not hasattr(device, method["method"]):
                 continue
             await getattr(device, method["method"])(**params)
-            update_tasks.append(asyncio.create_task(device.async_update_ha_state(True)))
+            update_tasks.append(device.async_update_ha_state(True))
 
         if update_tasks:
-            await asyncio.wait(update_tasks)
+            await asyncio.gather(*update_tasks)
 
     for vacuum_service in SERVICE_TO_METHOD:
         schema = SERVICE_TO_METHOD[vacuum_service].get(
@@ -390,10 +391,10 @@ class ViomiVacuumEntity(StateVacuumEntity):
 
             try:
                 return STATE_CODE_TO_STATE[int(self.vacuum_state['run_state'])]
-            except KeyError:
+            except (KeyError, TypeError, ValueError):
                 _LOGGER.error(
                     "STATE not supported, state_code: %s",
-                    self.vacuum_state['run_state'],
+                    self.vacuum_state.get('run_state'),
                 )
                 return None
 
@@ -420,10 +421,14 @@ class ViomiVacuumEntity(StateVacuumEntity):
         if self.vacuum_state is not None:
             attrs.update(self.vacuum_state)
             try:
-                attrs['status'] = STATE_CODE_TO_STATE[int(
-                    self.vacuum_state['run_state'])]
-            except KeyError:
-                return "Definition missing for state %s" % self.vacuum_state['run_state']
+                attrs['status'] = STATE_CODE_TO_STATE[
+                    int(self.vacuum_state['run_state'])
+                ]
+            except (KeyError, TypeError, ValueError):
+                _LOGGER.warning(
+                    "State code is not supported: %s",
+                    self.vacuum_state.get('run_state'),
+                )
 
             # Normalize charging state using Viomi err_state code 2103.
             try:
@@ -529,12 +534,15 @@ class ViomiVacuumEntity(StateVacuumEntity):
         try:
             await self.hass.async_add_executor_job(partial(func, *args, **kwargs))
             return True
-        except DeviceException as exc:
+        except (DeviceException, OSError) as exc:
             _LOGGER.error(mask_error, exc)
             return False
 
     async def async_start(self):
         """Start or resume the cleaning task."""
+        if self.vacuum_state is None or not self._available:
+            _LOGGER.warning("Cannot start vacuum before its state is available")
+            return
         mode = self.vacuum_state['mode']
         is_mop = self.vacuum_state['is_mop']
         actionMode = 0
@@ -560,6 +568,9 @@ class ViomiVacuumEntity(StateVacuumEntity):
 
     async def async_pause(self):
         """Pause the cleaning task."""
+        if self.vacuum_state is None or not self._available:
+            _LOGGER.warning("Cannot pause vacuum before its state is available")
+            return
         mode = self.vacuum_state['mode']
         is_mop = self.vacuum_state['is_mop']
         actionMode = 0
@@ -585,6 +596,9 @@ class ViomiVacuumEntity(StateVacuumEntity):
 
     async def async_stop(self, **kwargs):
         """Stop the vacuum cleaner."""
+        if self.vacuum_state is None or not self._available:
+            _LOGGER.warning("Cannot stop vacuum before its state is available")
+            return
         mode = self.vacuum_state['mode']
         if mode == 3:
             method = 'set_mode'
@@ -624,70 +638,62 @@ class ViomiVacuumEntity(StateVacuumEntity):
         await self._try_command("Unable to locate: %s", self._vacuum.raw_command, 'set_resetpos', [1])
 
     async def async_send_command(self, command, params=None, **kwargs):
-        # Home Assistant templating always returns a string, even if array is outputted, fix this so we can use templating in scripts.
-        if isinstance(params, list) and len(params) == 1 and isinstance(params[0], str):
-            if params[0].find('[') > -1 and params[0].find(']') > -1:
-                params = eval(params[0])
-            elif params[0].isnumeric():
-                params[0] = int(params[0])
-
         """Send raw command."""
+        # Home Assistant templating always returns a string, even if array is outputted, fix this so we can use templating in scripts.
+        try:
+            params = parse_command_params(params)
+        except ValueError:
+            _LOGGER.warning("Ignoring raw command with invalid parameters")
+            return
+
         await self._try_command(
             "Unable to send command to the vacuum: %s",
             self._vacuum.raw_command,
             command,
             params,
         )
-        # self.update()
-
     def update(self):
         """Fetch state from the device."""
         try:
-            state = self._vacuum.raw_command('get_prop', ALL_PROPS)
+            for attempt in range(2):
+                state = self._vacuum.raw_command('get_prop', ALL_PROPS)
+                self.vacuum_state = parse_device_properties(
+                    state, ALL_PROPS, VACUUM_CARD_PROPS_REFERENCES
+                )
 
-            self.vacuum_state = dict(zip(ALL_PROPS, state))
+                current_mode = int(self.vacuum_state['is_mop'])
+                box_type = int(self.vacuum_state['box_type'])
+                has_mop = bool(int(self.vacuum_state['mop_type']))
 
-            for prop in VACUUM_CARD_PROPS_REFERENCES.keys():
-                self.vacuum_state[prop] = self.vacuum_state[VACUUM_CARD_PROPS_REFERENCES[prop]]
+                if box_type == 3:
+                    new_mode = 1 if has_mop else 0
+                elif box_type == 2:
+                    new_mode = 2
+                elif box_type == 1:
+                    new_mode = 0
+                else:
+                    new_mode = None
+
+                if (
+                    attempt == 0
+                    and new_mode is not None
+                    and new_mode != current_mode
+                ):
+                    self._vacuum.raw_command('set_mop', [new_mode])
+                    continue
+                break
 
             self._available = True
-
-            # Current state of the vacuum
-            # 2: mop only, 1: dust&mop, 0: only vacuum
-            current_mode = int(self.vacuum_state['is_mop'])
-
-            # 3: 2 in 1, 2: water only, 1: dust only, 0: no box
-            box_type = int(self.vacuum_state['box_type'])
-
-            # True: has the mop attachment, False: no attachment
-            has_mop = bool(self.vacuum_state['mop_type'])
-
-            # Automatically set mop based on box_type
-            new_mode = None
-
-            if box_type == 3:
-                # 2 in 1 box
-                if has_mop:
-                    # Vacuum and mop if we have the attachment
-                    new_mode = 1
-                else:
-                    # Just vacuum if we have no mop
-                    new_mode = 0
-            elif box_type == 2:
-                # We only have water, so let's mop.
-                # (Vacuum will error out if we have no mop attachment)
-                new_mode = 2
-            elif box_type == 1:
-                # We only have dust box, mopping not possible
-                new_mode = 0
-
-            if new_mode is not None and new_mode != current_mode:
-                self._vacuum.raw_command('set_mop', [new_mode])
-                self.update()
-        except OSError as exc:
-            _LOGGER.error("Got OSError while fetching the state: %s", exc)
-        except DeviceException as exc:
-            _LOGGER.warning("Got exception while fetching the state: %s", exc)
+        except (
+            DeviceException,
+            OSError,
+            IndexError,
+            KeyError,
+            TypeError,
+            ValueError,
+        ) as exc:
+            self._available = False
+            _LOGGER.warning("Could not fetch vacuum state: %s", exc)
 
     async def async_clean_zone(self, zone, repeats=1):
         """Clean selected zone for the number of repeats indicated."""

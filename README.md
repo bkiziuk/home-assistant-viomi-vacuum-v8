@@ -24,6 +24,9 @@ In Xiaomi Home app create two disabled **00:00** schedules:
 Every clean-area segment label shows its ID, for both auto-discovered and
 manually configured segments, e.g. `Kitchen (ID: 13)`. 
 
+If the vacuum cleaner discovers new segment, the Xiaomi Home app will ask if the map should be replaced.
+Replacing the map means that the segments naming and ids will change, so the assignment in HA will need to be reconfigured.
+
 To schedule cleaning for a segment, call the integration service:
 
 ```yaml

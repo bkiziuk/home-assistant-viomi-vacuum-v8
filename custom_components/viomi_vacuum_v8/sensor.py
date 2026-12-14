@@ -1,19 +1,36 @@
 """Sensor platform for Viomi Vacuum V8."""
 from __future__ import annotations
 
+from datetime import timedelta
 from functools import partial
 import logging
 
 from miio import DeviceException, ViomiVacuum  # pylint: disable=import-error
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_HOST, CONF_NAME, CONF_TOKEN, PERCENTAGE
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_NAME,
+    CONF_TOKEN,
+    PERCENTAGE,
+    UnitOfTime,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import (
+    CoordinatorEntity,
+    DataUpdateCoordinator,
+    UpdateFailed,
+)
 
 from .const import DEFAULT_NAME, DOMAIN
+from .consumables import CONSUMABLES, consumable_readings_hours
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -27,14 +44,53 @@ async def async_setup_entry(
     host = config_entry.data[CONF_HOST]
     token = config_entry.data[CONF_TOKEN]
     name = config_entry.data.get(CONF_NAME, DEFAULT_NAME)
+    vacuum = ViomiVacuum(host, token)
+    consumables_vacuum = ViomiVacuum(host, token)
+
+    async def _async_update_consumables() -> dict[str, float]:
+        try:
+            status = await hass.async_add_executor_job(
+                consumables_vacuum.consumable_status
+            )
+            return consumable_readings_hours(status)
+        except (
+            DeviceException,
+            OSError,
+            AttributeError,
+            IndexError,
+            TypeError,
+            ValueError,
+        ) as err:
+            raise UpdateFailed(f"Could not update consumables: {err}") from err
+
+    coordinator = DataUpdateCoordinator(
+        hass,
+        _LOGGER,
+        name=f"{name} consumables",
+        update_method=_async_update_consumables,
+        update_interval=timedelta(hours=1),
+    )
+    await coordinator.async_refresh()
 
     async_add_entities(
         [
             ViomiBatterySensor(
                 name=name,
-                vacuum=ViomiVacuum(host, token),
+                vacuum=vacuum,
                 entry_id=config_entry.entry_id,
-            )
+            ),
+            *(
+                ViomiConsumableSensor(
+                    coordinator=coordinator,
+                    consumable=consumable,
+                    consumable_name=consumable_name,
+                    remaining=remaining,
+                    name=name,
+                    entry_id=config_entry.entry_id,
+                )
+                for consumable, consumable_name in CONSUMABLES.items()
+                for remaining in (False, True)
+            ),
         ],
         update_before_add=True,
     )
@@ -134,3 +190,56 @@ class ViomiBatterySensor(SensorEntity):
         except (DeviceException, OSError) as exc:
             self._attr_available = False
             _LOGGER.warning("Could not update battery sensor: %s", exc)
+
+
+class ViomiConsumableSensor(CoordinatorEntity, SensorEntity):
+    """Elapsed-use sensor for one Viomi vacuum consumable."""
+
+    _attr_has_entity_name = True
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_native_unit_of_measurement = UnitOfTime.HOURS
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    def __init__(
+        self,
+        coordinator: DataUpdateCoordinator,
+        consumable: str,
+        consumable_name: str,
+        remaining: bool,
+        name: str,
+        entry_id: str,
+    ) -> None:
+        """Initialize a consumable usage sensor."""
+        super().__init__(coordinator)
+        self._device_name = name
+        self._entry_id = entry_id
+        reading = "remaining" if remaining else "used"
+        self._reading_key = f"{consumable}_{reading}"
+        self._attr_name = (
+            f"{consumable_name} remaining life"
+            if remaining
+            else f"{consumable_name} used"
+        )
+        self._attr_unique_id = f"{DOMAIN}_{entry_id}_{self._reading_key}"
+        self._attr_state_class = (
+            SensorStateClass.MEASUREMENT
+            if remaining
+            else SensorStateClass.TOTAL_INCREASING
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        """Return usage or estimated remaining life in hours."""
+        if self.coordinator.data is None:
+            return None
+        return self.coordinator.data.get(self._reading_key)
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        """Return shared device info to link with the vacuum."""
+        return DeviceInfo(
+            identifiers={(DOMAIN, self._entry_id)},
+            name=self._device_name,
+            manufacturer="Viomi",
+            model="Vacuum V8",
+        )
